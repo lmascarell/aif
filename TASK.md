@@ -1,5 +1,7 @@
 # TASK: Predictive Opacity — When Prediction and Identification Come Apart
 
+> **Status:** Complete. See also [FISHER_TASK.md](FISHER_TASK.md) for the v3 Fisher information extension.
+
 ## Objective
 
 Demonstrate empirically that an agent can achieve near-optimal prediction from blanket observations while remaining blind to hidden generative structure — even when that structure **genuinely influences** the observations. This extends the v1 result (where b and s were independent) to a non-trivial regime with real coupling.
@@ -10,7 +12,7 @@ The experiment reveals **three layers of statistical structure**, each accessibl
 2. **Temporal structure** — differs between environments, accessible to classifiers and (modestly) to history-based predictors
 3. **Instantaneous hidden state** — accessible only with direct observation of s
 
-The core finding: layer 3 is **8x richer** than layer 2. Most of the hidden state's predictive value is inaccessible from blanket observations.
+The core finding: layer 3 is **6x richer** than layer 2. Most of the hidden state's predictive value is inaccessible from blanket observations.
 
 ---
 
@@ -66,16 +68,16 @@ At ε=0, b and s are independent, recovering the v1 setup. Same RNG draw order e
 
 | Layer | What | NLL at ε=0.10 | Improvement over 1st-order |
 |-------|------|--------------|---------------------------|
-| 1. First-order marginal | P(b flips)=0.10 | 0.330 | — |
-| 2. Temporal structure | Bayes filter | 0.321 | 0.008 nats (2.5%) |
-| 3. Hidden state | Oracle | 0.262 | 0.068 nats (21%) |
+| 1. First-order marginal | P(b flips)=0.10 | 0.315 | — |
+| 2. Temporal structure | Bayes filter | 0.306 | 0.009 nats (2.9%) |
+| 3. Hidden state | Oracle | 0.248 | 0.067 nats (21%) |
 
 History captures only **13%** of what the hidden state provides. The remaining 87% is predictively opaque.
 
 ### Classification vs prediction inversion
 
-- At ε=0.08: classifiers reach 68% accuracy, but GRU prediction improves by only 0.001 nats
-- At ε=0.10: classifiers reach 85% accuracy, but Bayes filter improves by only 0.008 nats
+- At ε=0.08: GRU classifier reaches 74% accuracy, but GRU prediction improves by only 0.001 nats
+- At ε=0.10: GRU classifier reaches 89% accuracy, but Bayes filter improves by only 0.009 nats
 
 Classification (aggregate distributional detection) succeeds well before prediction (per-step belief tracking) materially improves.
 
