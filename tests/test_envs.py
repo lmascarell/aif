@@ -14,6 +14,7 @@ from src.envs import (
     P_S_STAY_B,
     generate_sequence,
     verify_observational_equivalence,
+    estimate_conditional_flip_probs,
 )
 
 
@@ -97,5 +98,68 @@ class TestReproducibility:
         ss2 = SeedSequence(999)
         b1, s1 = generate_sequence(1000, P_B_STAY, P_S_STAY_A, ss1)
         b2, s2 = generate_sequence(1000, P_B_STAY, P_S_STAY_A, ss2)
+        np.testing.assert_array_equal(b1, b2)
+        np.testing.assert_array_equal(s1, s2)
+
+
+# --- v2 tests: coupled environments ---
+
+
+class TestCoupledFlipRates:
+    def test_conditional_flip_rates(self):
+        """At ε=0.06, P(b flips|s=0) ≈ 0.04 and P(b flips|s=1) ≈ 0.16."""
+        ss = SeedSequence(500)
+        epsilon = 0.06
+        b, s = generate_sequence(200_000, P_B_STAY, P_S_STAY_A, ss, epsilon=epsilon)
+        probs = estimate_conditional_flip_probs(b, s)
+
+        expected_s0 = 0.10 - epsilon  # 0.04
+        expected_s1 = 0.10 + epsilon  # 0.16
+        assert (
+            abs(probs["p_flip_s0"] - expected_s0) < 0.01
+        ), f"P(flip|s=0)={probs['p_flip_s0']:.4f}, expected ~{expected_s0}"
+        assert (
+            abs(probs["p_flip_s1"] - expected_s1) < 0.01
+        ), f"P(flip|s=1)={probs['p_flip_s1']:.4f}, expected ~{expected_s1}"
+
+
+class TestMarginalInvariance:
+    def test_marginal_p_stay_invariant_to_epsilon(self):
+        """Marginal P(b stays) ≈ 0.9 for all epsilon values."""
+        for eps in [0.00, 0.02, 0.04, 0.06, 0.08]:
+            ss = SeedSequence(600 + int(eps * 100))
+            b, _ = generate_sequence(100_000, P_B_STAY, P_S_STAY_A, ss, epsilon=eps)
+            p = _p_stay(b)
+            assert abs(p - 0.9) < 0.01, f"ε={eps}: P(b stays)={p:.4f}, expected ~0.9"
+
+
+class TestCoupledDependence:
+    def test_flip_gap_at_nonzero_epsilon(self):
+        """At ε=0.06, gap between P(b flips|s=0) and P(b flips|s=1) > 0.08."""
+        ss = SeedSequence(700)
+        epsilon = 0.06
+        b, s = generate_sequence(200_000, P_B_STAY, P_S_STAY_A, ss, epsilon=epsilon)
+        probs = estimate_conditional_flip_probs(b, s)
+        gap = probs["p_flip_s1"] - probs["p_flip_s0"]
+        assert gap > 0.08, f"Gap={gap:.4f}, expected > 0.08"
+
+
+class TestCoupledObservationalEquivalence:
+    def test_first_order_equivalence_at_nonzero_epsilon(self):
+        """At ε=0.06, first-order blanket matrices still agree within 0.005."""
+        ss = SeedSequence(800)
+        result = verify_observational_equivalence(ss, n_steps=200_000, epsilon=0.06)
+        assert (
+            result["max_abs_diff"] < 0.005
+        ), f"max_abs_diff={result['max_abs_diff']:.5f}, expected < 0.005"
+
+
+class TestBackwardCompatibility:
+    def test_epsilon_zero_matches_no_epsilon(self):
+        """ε=0 produces bit-identical output to calling without ε."""
+        ss1 = SeedSequence(900)
+        ss2 = SeedSequence(900)
+        b1, s1 = generate_sequence(1000, P_B_STAY, P_S_STAY_A, ss1)
+        b2, s2 = generate_sequence(1000, P_B_STAY, P_S_STAY_A, ss2, epsilon=0.0)
         np.testing.assert_array_equal(b1, b2)
         np.testing.assert_array_equal(s1, s2)

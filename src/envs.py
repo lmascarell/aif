@@ -10,22 +10,28 @@ P_S_STAY_A = 0.9  # Env A: sticky hidden mode
 P_S_STAY_B = 0.1  # Env B: volatile hidden mode
 
 
-def generate_sequence(T, p_b_stay, p_s_stay, seq_ss):
+def generate_sequence(T, p_b_stay, p_s_stay, seq_ss, epsilon=0.0):
     """Generate a coupled (b, s) chain of length T+1.
 
-    b and s are independent binary Markov chains.
-    Independence is guaranteed structurally: b uses only b_rng, s uses only s_rng.
+    When epsilon=0, b and s are independent binary Markov chains.
+    When epsilon>0, s influences b's transition probability:
+        P(b flips | s=0) = (1 - p_b_stay) - epsilon  (s=0 stabilizes b)
+        P(b flips | s=1) = (1 - p_b_stay) + epsilon  (s=1 destabilizes b)
+
+    The marginal P(b flips) is invariant to epsilon because P(s=0) = P(s=1) = 0.5.
 
     Parameters
     ----------
     T : int
         Number of transitions (output length is T+1).
     p_b_stay : float
-        Probability that b stays the same at each step.
+        Baseline probability that b stays the same at each step.
     p_s_stay : float
         Probability that s stays the same at each step.
     seq_ss : SeedSequence
         Seed sequence for this particular sequence.
+    epsilon : float
+        Coupling strength between s and b transitions. Default 0.0.
 
     Returns
     -------
@@ -36,8 +42,8 @@ def generate_sequence(T, p_b_stay, p_s_stay, seq_ss):
     b_rng = default_rng(b_ss)
     s_rng = default_rng(s_ss)
 
-    # Pre-draw all flip decisions in batch
-    b_flips = b_rng.random(T) >= p_b_stay  # True = flip
+    # Pre-draw raw uniforms (same RNG draw order as v1)
+    b_randoms = b_rng.random(T)
     s_flips = s_rng.random(T) >= p_s_stay
 
     b = np.empty(T + 1, dtype=np.int8)
@@ -47,10 +53,17 @@ def generate_sequence(T, p_b_stay, p_s_stay, seq_ss):
     b[0] = int(b_rng.random() < 0.5)
     s[0] = int(s_rng.random() < 0.5)
 
-    # Iterate with XOR: if flip is True, new state = 1 - old state
+    # Generate full s chain first
     for t in range(T):
-        b[t + 1] = b[t] ^ b_flips[t]
         s[t + 1] = s[t] ^ s_flips[t]
+
+    # Generate b with s-dependent thresholds
+    for t in range(T):
+        # p_stay_t = p_b_stay when s=0 (+epsilon), p_b_stay when s=1 (-epsilon)
+        # s=0 stabilizes: P(stay) = p_b_stay + epsilon
+        # s=1 destabilizes: P(stay) = p_b_stay - epsilon
+        p_stay_t = p_b_stay - epsilon * (2 * s[t] - 1)
+        b[t + 1] = b[t] ^ (b_randoms[t] >= p_stay_t)
 
     return b, s
 
@@ -75,7 +88,7 @@ def estimate_binary_transition_matrix(chain):
     return P
 
 
-def verify_observational_equivalence(verify_ss, n_steps=200_000):
+def verify_observational_equivalence(verify_ss, n_steps=200_000, epsilon=0.0):
     """Verify that Env A and Env B have identical blanket transition dynamics.
 
     Generates one long chain per environment, estimates 2x2 blanket transition
@@ -87,8 +100,8 @@ def verify_observational_equivalence(verify_ss, n_steps=200_000):
     """
     ss_a, ss_b = verify_ss.spawn(2)
 
-    b_a, _ = generate_sequence(n_steps, P_B_STAY, P_S_STAY_A, ss_a)
-    b_b, _ = generate_sequence(n_steps, P_B_STAY, P_S_STAY_B, ss_b)
+    b_a, _ = generate_sequence(n_steps, P_B_STAY, P_S_STAY_A, ss_a, epsilon=epsilon)
+    b_b, _ = generate_sequence(n_steps, P_B_STAY, P_S_STAY_B, ss_b, epsilon=epsilon)
 
     P_a = estimate_binary_transition_matrix(b_a)
     P_b = estimate_binary_transition_matrix(b_b)
@@ -103,3 +116,30 @@ def verify_observational_equivalence(verify_ss, n_steps=200_000):
         "env_B_blanket_P_stay": float(P_b[0, 0]),
         "max_abs_diff": float(max_diff),
     }
+
+
+def estimate_conditional_flip_probs(b, s):
+    """Estimate P(b flips | s=0) and P(b flips | s=1) empirically.
+
+    Parameters
+    ----------
+    b, s : ndarray, shape (T+1,)
+
+    Returns
+    -------
+    dict with keys: p_flip_s0, p_flip_s1
+    """
+    b = np.asarray(b)
+    s = np.asarray(s)
+    flips = b[:-1] != b[1:]
+
+    results = {}
+    for sval, key in [(0, "p_flip_s0"), (1, "p_flip_s1")]:
+        mask = s[:-1] == sval
+        count = mask.sum()
+        if count > 0:
+            results[key] = float(flips[mask].mean())
+        else:
+            results[key] = float("nan")
+
+    return results

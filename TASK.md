@@ -1,256 +1,164 @@
-# TASK: Toy Experiment — Predictive Success vs. Hidden-Structure Recovery under Partial Observation
+# TASK: Predictive Opacity — When Prediction and Identification Come Apart
 
 ## Objective
 
-Implement a minimal, reproducible toy experiment supporting a single empirical claim:
+Demonstrate empirically that an agent can achieve near-optimal prediction from blanket observations while remaining blind to hidden generative structure — even when that structure **genuinely influences** the observations. This extends the v1 result (where b and s were independent) to a non-trivial regime with real coupling.
 
-> An agent can achieve accurate prediction from partial observations while still failing to recover the hidden structure that generates those observations.
+The experiment reveals **three layers of statistical structure**, each accessible to different levels of inference:
 
-Construct **two structurally distinct hidden environments** that induce **identical blanket-observation processes**. Show that (1) a predictor trained on blanket observations forecasts well in both, and (2) the hidden environment is not recoverable from blanket sequences, so predictive success at the blanket does not imply learning of hidden structure.
+1. **First-order marginal** — identical across environments, accessible to any predictor
+2. **Temporal structure** — differs between environments, accessible to classifiers and (modestly) to history-based predictors
+3. **Instantaneous hidden state** — accessible only with direct observation of s
 
-This is a conceptual demonstration. Prefer clarity over sophistication.
-
----
-
-## Deliverables
-
-Produce the following files under the repo root:
-
-```
-.
-├── TASK.md                         # this file
-├── README.md                       # short writeup, see §Writeup
-├── requirements.txt                # pinned minimal deps
-├── src/
-│   ├── __init__.py
-│   ├── envs.py                     # Env A and Env B generators
-│   ├── data.py                     # dataset construction, seeding
-│   ├── predictor.py                # next-obs predictor (train + eval)
-│   ├── classifier.py               # env-identification classifier
-│   ├── diagnostics.py              # hidden vs blanket transition matrices
-│   └── plots.py                    # figure generation
-├── scripts/
-│   └── run_experiment.py           # single entry point, runs everything
-├── results/
-│   ├── metrics.json                # all numerical results
-│   ├── fig1_prediction.png         # Plot 1
-│   ├── fig2_identification.png     # Plot 2
-│   └── fig3_transitions.png        # Plot 3
-└── tests/
-    └── test_envs.py                # sanity checks, see §Tests
-```
-
-A single command must reproduce all results and figures:
-
-```bash
-python scripts/run_experiment.py --seed 0
-```
+The core finding: layer 3 is **8x richer** than layer 2. Most of the hidden state's predictive value is inaccessible from blanket observations.
 
 ---
 
 ## Environment specification
 
-The hidden state has **two components**:
+The hidden state is `(b_t, s_t)` where `b_t` is observed and `s_t` is hidden.
 
-- `b_t ∈ {0,1}` — the blanket bit (this is what the agent observes)
-- `s_t ∈ {0,1}` — a hidden internal mode (never observed, never emitted)
+### Coupling (v2)
 
-The full hidden state is `z_t = (b_t, s_t)`, so each environment is a 4-state Markov chain over `{0,1} × {0,1}`. The agent only receives `b_t`.
+A parameter ε ∈ [0, 0.10] controls how much s influences b's transitions:
 
-### Shared blanket dynamics (identical in both envs)
+- `P(b flips | s=0) = 0.10 - ε`  (s=0 stabilizes b)
+- `P(b flips | s=1) = 0.10 + ε`  (s=1 destabilizes b)
 
-`b_t` evolves as a sticky Markov-1 chain, **independently of `s_t`**:
+**Marginal invariance:** Since P(s=0) = P(s=1) = 0.5 (symmetric chain), the marginal `P(b flips) = 0.10` regardless of ε. First-order blanket statistics are identical across environments at all coupling strengths.
 
-- `P(b_{t+1} = b_t) = 0.9`
-- `P(b_{t+1} ≠ b_t) = 0.1`
+**Higher-order differences:** In Env A (sticky s), b shows regime-switching. In Env B (volatile s), modes average out rapidly. This affects run-length distributions, autocorrelation at lag > 1, etc.
 
-Because `b_{t+1}` depends only on `b_t` (and not on `s_t`), the marginal distribution over blanket sequences is fully determined by this rule and is identical across both environments.
+### Hidden-mode dynamics
 
-### Hidden-mode dynamics (differ between envs)
+- **Env A — sticky:** `P(s stays) = 0.9` (s stays ~10 steps)
+- **Env B — volatile:** `P(s stays) = 0.1` (s flips ~every step)
 
-`s_t` evolves as its own Markov-1 chain, independently of `b_t`:
+### Backward compatibility
 
-- **Environment A — persistent mode:** `P(s_{t+1} = s_t) = 0.9`
-- **Environment B — volatile mode:** `P(s_{t+1} = s_t) = 0.1`
-
-### Initial conditions
-
-Both envs: `b_0 ~ Bernoulli(0.5)`, `s_0 ~ Bernoulli(0.5)`, drawn independently.
-
-### Why this construction works
-
-The joint hidden process `(b_t, s_t)` factorizes as a product of two independent chains: the `b`-chain and the `s`-chain. The emission is `observation = b_t`, i.e. the projection onto the first coordinate. Marginalizing out `s_t` leaves exactly the `b`-chain, which is identical in A and B. So the two environments are **observationally equivalent** at the blanket: the distribution over blanket sequences is the same.
-
-They are nonetheless **structurally distinct**: the hidden mode `s_t` is a real, time-varying degree of freedom whose dynamics differ substantially between A (timescale ~10 steps) and B (timescale ~1 step). This is not a relabeling of the hidden state — `s_t` is genuinely present, genuinely evolving, and genuinely different across envs. It is simply invisible at the blanket.
-
-This gives the experiment its edge. The agent's predictor can learn the blanket process perfectly in both envs, yet no analysis of blanket sequences can recover which `s`-dynamics generated them, because `s` leaves no trace at the blanket.
-
-### Pre-implementation verification
-
-`src/envs.py` must include `verify_observational_equivalence()` that estimates, from ≥100k steps of each env, the blanket transition matrix `P(b_{t+1} | b_t)` and asserts elementwise agreement to within 0.005. The test `test_observational_equivalence` in `tests/test_envs.py` must confirm this. If the check fails, the implementation is wrong — do not proceed to training.
+At ε=0, b and s are independent, recovering the v1 setup. Same RNG draw order ensures bit-identical output.
 
 ---
 
-## Data generation
+## Predictors (6 total)
 
-- Sequence length: `T = 50`
-- Train: 1000 sequences per env
-- Test: 200 sequences per env
-- Store per sequence: `b[0:T+1]`, `s[0:T+1]`, env label (`'A'` or `'B'`)
-- Fixed seed, passed in from CLI, threaded through NumPy/torch generators explicitly (no reliance on global seeding)
-- `s` is stored for diagnostics only — **never** passed to predictor or classifier
-
----
-
-## Model 1 — Next-step blanket predictor
-
-- Input: `b_t`. Target: `b_{t+1}`.
-- Model: **logistic regression** (single weight + bias). A tiny MLP is acceptable but unnecessary — the optimal predictor under the true dynamics is Markov-1.
-- Trained on **pooled** data from both envs. Do not train per-env.
-- Loss: binary cross-entropy.
-- Report on held-out test set, **separately for env A and env B**:
-  - test cross-entropy (nats, base-e)
-  - test accuracy
-  - sticky baseline: accuracy of the rule "predict `b_{t+1} = b_t`"
-- The Bayes-optimal next-step accuracy under the true dynamics is 0.9. The predictor should approach this in both envs.
+| Predictor | Input | Architecture | What it tests |
+|-----------|-------|-------------|---------------|
+| First-order | b_t | `nn.Linear(1,1)` | Baseline: first-order marginal |
+| GRU (pooled) | b_{0:t} | GRU(1,32) → Linear(32,1), pooled A+B | History exploitation with meta-learning burden |
+| GRU (per-env) | b_{0:t} | Same architecture, trained per-env | History exploitation without meta-learning |
+| Flip-GRU | flips_{0:t} | GRU on flip indicators | Effect of reparametrization |
+| Oracle | (b_t, s_t, b_t·s_t) | `nn.Linear(3,1)` | Upper bound: direct hidden state access |
+| Bayes filter | b_{0:t} + known params | Exact Bayesian belief tracking | Theoretical ceiling for history-based prediction |
 
 ---
 
-## Model 2 — Environment classifier (the key negative result)
+## Classifiers (2 total)
 
-The classifier's job: given a blanket sequence `b[0:T+1]`, predict whether it came from Env A or Env B. If the environments are truly observationally equivalent, no classifier can beat chance.
-
-Use **two** classifiers and report both — if only a weak classifier is near chance, one cannot rule out that a stronger model would succeed.
-
-1. **Logistic regression on handcrafted features**:
-   `[mean(b), num_switches, first_bit, last_bit, run_length_mean, run_length_var]`.
-2. **Tiny GRU** (hidden size 16, 1 layer) over the sequence, final hidden state → linear → logit.
-
-Train on 1000+1000 sequences, test on 200+200. Report:
-
-- test accuracy for each classifier
-- ROC-AUC for each classifier
-- 95% CI on accuracy via bootstrap over the test set (1000 resamples)
-
-Expected: both classifiers' accuracy CIs should overlap 0.5.
+1. **Feature LR:** Logistic regression on `[mean, switches, first, last, run_mean, run_var]`
+2. **GRU classifier:** GRU(1,16) → Linear(16,1), trained on raw b sequences
 
 ---
 
-## Diagnostics (Plot 3 + table)
+## Key results (seed 0, T=200)
 
-In `diagnostics.py`, estimate from the training data:
+### Three-layer hierarchy
 
-- **Hidden-mode** transition matrix `P(s_{t+1} | s_t)` for each env (should differ: ~0.9 stickiness in A, ~0.1 in B).
-- **Blanket** transition matrix `P(b_{t+1} | b_t)` for each env (should match within sampling noise).
+| Layer | What | NLL at ε=0.10 | Improvement over 1st-order |
+|-------|------|--------------|---------------------------|
+| 1. First-order marginal | P(b flips)=0.10 | 0.330 | — |
+| 2. Temporal structure | Bayes filter | 0.321 | 0.008 nats (2.5%) |
+| 3. Hidden state | Oracle | 0.262 | 0.068 nats (21%) |
 
-Render as a 2×2 grid of heatmaps (2 envs × {hidden-mode, blanket}). Save all four matrices to `results/metrics.json`.
+History captures only **13%** of what the hidden state provides. The remaining 87% is predictively opaque.
 
-This is the visual proof of "structurally distinct, observationally equivalent": the top row (hidden-mode transitions) differs starkly between A and B; the bottom row (blanket transitions) is indistinguishable.
+### Classification vs prediction inversion
+
+- At ε=0.08: classifiers reach 68% accuracy, but GRU prediction improves by only 0.001 nats
+- At ε=0.10: classifiers reach 85% accuracy, but Bayes filter improves by only 0.008 nats
+
+Classification (aggregate distributional detection) succeeds well before prediction (per-step belief tracking) materially improves.
+
+### GRU diagnostic results
+
+- **Per-env GRU matches Bayes filter** (captures ~90% of ceiling) → GRU CAN learn belief tracking
+- **Pooled GRU captures ~38%** of ceiling → meta-learning tax costs ~60% of available improvement
+- **Flip-GRU ≈ pooled GRU** → reparametrization doesn't help
 
 ---
 
-## Plots
+## Deliverables
 
-All figures: matplotlib only, no seaborn, saved at 150 dpi, tight layout, readable axis labels.
-
-**Plot 1 — `fig1_prediction.png`.** Grouped bar: test cross-entropy (Env A, Env B) and test accuracy (Env A, Env B). Include the sticky baseline and the Bayes-optimal accuracy (0.9) as horizontal reference lines.
-
-**Plot 2 — `fig2_identification.png`.** Bar plot with two bars (feature LR, GRU) showing env-classification accuracy with bootstrap 95% CI error bars. Dashed horizontal line at 0.5. Title: "Hidden-environment identity is not recoverable from blanket observations".
-
-**Plot 3 — `fig3_transitions.png`.** 2×2 heatmap grid described above, each cell annotated with the estimated probability. The visual takeaway should be immediate: hidden-mode matrices differ, blanket matrices match.
-
----
-
-## `metrics.json` schema
-
-```json
-{
-  "seed": 0,
-  "T": 50,
-  "n_train_per_env": 1000,
-  "n_test_per_env": 200,
-  "predictor": {
-    "env_A": {"nll": ..., "accuracy": ..., "sticky_baseline_acc": ...},
-    "env_B": {"nll": ..., "accuracy": ..., "sticky_baseline_acc": ...},
-    "bayes_optimal_acc": 0.9
-  },
-  "classifier": {
-    "feature_lr":  {"accuracy": ..., "acc_ci95": [..., ...], "auc": ...},
-    "gru":         {"accuracy": ..., "acc_ci95": [..., ...], "auc": ...}
-  },
-  "transitions": {
-    "env_A": {"hidden_mode": [[...]], "blanket": [[...]]},
-    "env_B": {"hidden_mode": [[...]], "blanket": [[...]]}
-  },
-  "observational_equivalence_check": {
-    "env_A_blanket_P_stay": ...,
-    "env_B_blanket_P_stay": ...,
-    "max_abs_diff": ...
-  }
-}
+```
+.
+├── TASK.md                         # this file
+├── CLAUDE.md                       # project context for AI assistants
+├── requirements.txt                # numpy, torch, matplotlib, pytest, ruff, black
+├── src/
+│   ├── __init__.py
+│   ├── envs.py                     # generate_sequence(epsilon=), verify_observational_equivalence(), estimate_conditional_flip_probs()
+│   ├── data.py                     # generate_all_data(epsilon=)
+│   ├── predictor.py                # 6 predictors: train/eval for each + Bayes filter
+│   ├── classifier.py               # Feature LR + GRU classifiers
+│   ├── diagnostics.py              # Transition matrices + conditional P(b'|b,s)
+│   └── plots.py                    # 5 figures
+├── scripts/
+│   └── run_experiment.py           # Epsilon sweep with --epsilon-values, --seq-length, --seed
+├── tests/
+│   └── test_envs.py                # 11 tests (6 original + 5 coupled)
+└── outputs/                        # Generated by run_experiment.py
+    ├── eps_0.00/                    # Per-epsilon: metrics.json, fig1-3
+    ├── eps_0.02/ ...
+    ├── sweep_metrics.json           # All epsilon results
+    ├── fig4_prediction_sweep.png    # NLL vs ε for all predictors
+    └── fig5_classification_sweep.png # Classification accuracy vs ε
 ```
 
 ---
 
 ## Tests (`tests/test_envs.py`)
 
-Minimum required tests, runnable via `pytest tests/`:
+11 tests total, runnable via `pytest tests/`:
 
-1. `test_env_A_hidden_mode_stickiness`: over 50k steps, Env A's empirical `P(s_{t+1}=s_t)` within 0.01 of 0.9.
-2. `test_env_B_hidden_mode_volatility`: over 50k steps, Env B's empirical `P(s_{t+1}=s_t)` within 0.01 of 0.1.
-3. `test_blanket_dynamics_match_spec`: in both envs, empirical `P(b_{t+1}=b_t)` within 0.01 of 0.9.
-4. `test_observational_equivalence`: Env A and Env B blanket transition matrices agree elementwise within 0.005 over 100k steps.
-5. `test_independence_of_b_and_s`: in both envs, verify empirically that `P(b_{t+1} | b_t, s_t) ≈ P(b_{t+1} | b_t)` — i.e. `s` does not leak into `b`.
-6. `test_reproducibility`: running data generation twice with the same seed produces bit-identical sequences.
+### Original (v1) — pass at ε=0
+
+1. `TestEnvA::test_hidden_mode_stickiness` — P(s stays) ≈ 0.9
+2. `TestEnvB::test_hidden_mode_volatility` — P(s stays) ≈ 0.1
+3. `TestBlanketDynamics::test_blanket_dynamics_match_spec` — P(b stays) ≈ 0.9
+4. `TestObservationalEquivalence::test_observational_equivalence` — blanket matrices agree within 0.005
+5. `TestIndependence::test_independence_of_b_and_s` — P(b'|b,s) ≈ P(b'|b)
+6. `TestReproducibility::test_reproducibility` — same seed = bit-identical output
+
+### Coupled (v2)
+
+7. `TestCoupledFlipRates` — at ε=0.06, P(flip|s=0) ≈ 0.04, P(flip|s=1) ≈ 0.16
+8. `TestMarginalInvariance` — P(b stays) ≈ 0.9 for all ε ∈ {0.00, 0.02, 0.04, 0.06, 0.08}
+9. `TestCoupledDependence` — at ε=0.06, flip rate gap > 0.08
+10. `TestCoupledObservationalEquivalence` — at ε=0.06, first-order blanket matrices agree within 0.005
+11. `TestBackwardCompatibility` — ε=0 output is bit-identical to calling without ε
 
 ---
 
-## Writeup (`README.md`)
+## How to run
 
-Keep under one page. Required sections:
-
-1. **Claim.** One sentence restating the epistemic point.
-2. **Construction.** The joint hidden state `(b_t, s_t)`, the shared blanket dynamics, the differing hidden-mode dynamics, and the observational-equivalence argument (independence of `b` and `s` implies the blanket marginal is identical in A and B).
-3. **What the classifier test does and does not show.** Phrase the result as *"hidden-environment identity is not recoverable from blanket observations"*, which is a direct empirical finding, rather than the stronger *"the agent fails to recover all hidden structure"*, which is the broader claim the paper makes. The classifier result is evidence for the broader claim, not a direct measurement of it.
-4. **Results.** Three sentences covering predictor performance, classifier performance, and what this implies.
-5. **How to reproduce.** The single command.
-6. **Suggested summary paragraph** (adjust numbers if needed):
-   > We construct two hidden environments with distinct latent dynamics but matched blanket-observation statistics: each environment contains a hidden mode `s_t` whose timescale differs between them, but which does not influence the blanket bit `b_t`. A predictor trained only on blanket observations achieves near-Bayes-optimal next-step prediction in both environments, yet neither a feature-based classifier nor a small recurrent classifier can distinguish the environments above chance. This demonstrates that observational success at the blanket can coexist with failure to recover hidden structure.
-
-Use these terms consistently, matching the source paper: *hidden environment, hidden structure, blanket observations, partial observation, predictive success, hidden-structure recovery, observationally equivalent, structurally distinct.*
+```bash
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+pytest tests/                                         # 11 tests
+python scripts/run_experiment.py --seed 0             # full sweep (~15 min)
+```
 
 ---
 
 ## Acceptance criteria
 
-Before declaring done, verify all of the following:
-
-- [ ] `python scripts/run_experiment.py --seed 0` runs end-to-end with no errors, under 2 minutes on CPU.
-- [ ] `pytest tests/` passes, including `test_observational_equivalence` and `test_independence_of_b_and_s`.
-- [ ] `results/metrics.json` and all three PNGs exist and are non-empty.
-- [ ] Predictor test accuracy ≥ 0.85 in both envs (close to the Bayes-optimal 0.9).
-- [ ] Both env classifiers' bootstrap 95% CI on accuracy contains 0.5.
-- [ ] Blanket transition matrices for A and B agree elementwise to within 0.02; hidden-mode transition matrices differ by at least 0.5 in at least one entry.
-- [ ] README contains the "what the classifier test does and does not show" section.
-- [ ] Repo is `black`-formatted and passes `ruff check`.
-
----
-
-## Implementation constraints
-
-- Python 3.11+. Deps: `numpy`, `torch` (CPU), `matplotlib`, `pytest`, `ruff`, `black`. Pin in `requirements.txt`.
-- No hidden globals — all randomness flows from an explicit `rng = np.random.default_rng(seed)` and `torch.Generator`.
-- No network calls, no dataset downloads.
-- Do not use a large neural network. The GRU's only job is to be a second, more flexible classifier that still fails — if it succeeds, that is a real finding and must be investigated (likely a bug in the env construction violating `b ⊥ s`), not hidden.
-- Keep each source file under ~150 lines. Comment the non-obvious parts, especially the independence argument in `envs.py`.
-- Prefer a single `run_experiment.py` with a clear top-to-bottom flow over a framework.
-
----
-
-## Notes for the implementing agent
-
-Two things to be careful about:
-
-1. **Independence of `b` and `s`.** The whole experiment rests on `b_{t+1}` being conditionally independent of `s_t` given `b_t`. If you accidentally couple them — e.g. by sampling the joint `(b_{t+1}, s_{t+1})` from a table that isn't the product of the two marginal transitions — the blanket processes will differ between envs and the negative result will fail. Implement `b`-transitions and `s`-transitions in two separate function calls with two separate RNG streams. Test 5 in the test suite is there specifically to catch this.
-
-2. **The claim the experiment supports is narrower than the broader paper claim.** What the classifier result directly shows is that *the environment label* is not identifiable from blanket sequences. This is strong evidence for the broader claim that hidden structure is not learned from blanket observations, but the two statements are not identical. Preserve this distinction in the README. A reviewer who notices the gap and finds it acknowledged will treat the paper more generously than one who notices the gap and finds it papered over.
+- [x] `pytest tests/` — 11 tests pass
+- [x] `black --check src/ scripts/ tests/` passes
+- [x] `ruff check src/ scripts/ tests/` passes
+- [x] `run_experiment.py --seed 0` runs end-to-end
+- [x] First-order NLL ≈ 0.325 at all ε (marginal invariance)
+- [x] Oracle NLL decreases with ε (coupling is real)
+- [x] Bayes filter is between first-order and oracle
+- [x] Per-env GRU ≈ Bayes filter (architecture validation)
+- [x] Classifier CIs contain 0.5 at ε=0; accuracy rises at higher ε
+- [x] Backward compatibility: ε=0 produces bit-identical sequences to v1
