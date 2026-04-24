@@ -1,0 +1,63 @@
+% Appendix: Model and implementation details
+% Requires: \usepackage{booktabs}
+
+\section*{Appendix: Training Details}
+\label{app:training-details}
+
+\paragraph{Data.} We sweep $\varepsilon \in \{0.00, 0.02, 0.04, 0.06,
+0.08, 0.10\}$, using 1000 training and 200 test sequences per
+environment, each of length $T = 200$. For the blanket Fisher analysis
+(Table~\ref{tab:blanket-fisher}), we use 1200 training and 1000 test
+sequences per environment, averaged over 5 seeds.
+
+\paragraph{Models.} All learned models are trained with binary
+cross-entropy loss. Table~\ref{tab:model-details} summarizes
+architectures and hyperparameters. The oracle includes the interaction
+term $b_t \cdot s_t$ because the effect of $s$ on $b$'s flip probability
+depends on $b$'s current value. \textsc{gru}$_\text{pool}$ and
+\textsc{gru}$_\text{clf}$ are trained on pooled data from both
+environments; \textsc{gru}$_\text{env}$ is trained separately within each
+environment. GRU predictors are sequence-to-sequence ($b_{0:T-1} \to
+b_{1:T}$); the GRU classifier uses only the final hidden state. The
+window-$k$ predictors are logistic regressions on the preceding $k$
+blanket values, trained on pooled data and evaluated per environment to
+compute $I_{\mathcal{B}}^A(\theta)$ and $I_{\mathcal{B}}^B(\theta)$.
+Batch size is 512 for \textsc{one-step}, \textsc{oracle}, and window-$k$;
+64 for all GRU models; full-batch for \textsc{lr}$_\text{clf}$.
+All randomness flows from a single root seed via NumPy's
+\texttt{SeedSequence}; bootstrap 95\% CIs use 1000 resamples.
+
+\begin{table}[h]
+\centering
+\caption{Architecture and training details.}
+\label{tab:model-details}
+\begin{tabular}{@{}llllcc@{}}
+\toprule
+Model & Input & Architecture & Optimizer & lr & Epochs \\
+\midrule
+\textsc{one-step} & $b_t$ & Linear(1,1) & SGD & 0.1 & 20 \\
+\textsc{oracle} & $(b_t, s_t, b_t \cdot s_t)$ & Linear(3,1) & SGD & 0.1 & 20 \\
+\textsc{gru}$_\text{pool}$ & $b_{0:t}$ & GRU(1,32) $\to$ Linear(32,1) & Adam & $10^{-3}$ & 100 \\
+\textsc{gru}$_\text{env}$ & $b_{0:t}$ & GRU(1,32) $\to$ Linear(32,1) & Adam & $10^{-3}$ & 100 \\
+\textsc{lr}$_\text{clf}$ & 6 features$^*$ & Linear(6,1) & Adam & $10^{-2}$ & 50 \\
+\textsc{gru}$_\text{clf}$ & $b_{0:T}$ & GRU(1,16) $\to$ Linear(16,1) & Adam & $10^{-3}$ & 100 \\
+\textsc{Bayes} & $b_{0:t}$ + known $(\alpha,\varepsilon)$ & \multicolumn{4}{c}{Analytic (no training)} \\
+\midrule
+Window-$k$ & $b_{t-k+1:t}$ & Linear($k$,1) & Adam & $10^{-2}$ & 50 \\
+\bottomrule
+\end{tabular}
+
+\vspace{4pt}
+{\small $^*$Features: mean($b$), switch count, first bit, last bit, run-length mean, run-length variance.}
+\end{table}
+
+\subsection*{Reproducibility}
+
+The full experiment is reproduced by:
+\begin{verbatim}
+python scripts/run_fisher_sweep.py --seed 0      # figures
+python scripts/run_blanket_fisher.py --n-seeds 5  # Table 1
+pytest tests/                                     # 22 tests
+\end{verbatim}
+All code passes \texttt{black} and \texttt{ruff} checks.
+Source code is available at \url{https://github.com/lmascarell/aif}.

@@ -2,9 +2,12 @@
 
 Option A: Environment-parameter Fisher I_bar_B^(alpha)(k) at history window k.
 Option B: Predictor-parameter Fisher I_B(theta) for first-order model.
+Option C: Predictor-parameter Fisher I_B(theta) for window-k linear model.
 """
 
 import numpy as np
+import torch
+import torch.nn as nn
 from src.envs import P_B_STAY
 
 
@@ -183,4 +186,126 @@ def compute_fisher_option_b(b_sequences, p_b_stay=P_B_STAY):
     return {
         "matrix": fisher_matrix.tolist(),
         "eigenvalues": eigenvalues.tolist(),
+    }
+
+
+# --- Option C: Window-k predictor Fisher ---
+
+
+def _extract_windows(b_sequences, k):
+    """Extract (window, target) pairs from blanket sequences.
+
+    Parameters
+    ----------
+    b_sequences : list of dicts with key "b" (ndarray) or list of ndarrays
+    k : int
+        Window length.
+
+    Returns
+    -------
+    windows : ndarray, shape (N, k), float32
+    targets : ndarray, shape (N,), float32
+    """
+    wins, tgts = [], []
+    for seq in b_sequences:
+        b = seq["b"] if isinstance(seq, dict) else np.asarray(seq)
+        b = np.asarray(b, dtype=np.float32)
+        for t in range(k, len(b)):
+            wins.append(b[t - k : t])
+            tgts.append(b[t])
+    return np.array(wins), np.array(tgts)
+
+
+def train_window_k_predictor(train_sequences, k, seed, epochs=50, lr=1e-2):
+    """Train a Linear(k, 1) predictor on k-length windows.
+
+    Parameters
+    ----------
+    train_sequences : list of sequence dicts (with key "b")
+    k : int
+        Window length.
+    seed : int
+        Random seed for reproducibility.
+    epochs : int
+    lr : float
+
+    Returns
+    -------
+    model : nn.Linear, trained
+    """
+    torch.manual_seed(seed)
+    windows, targets = _extract_windows(train_sequences, k)
+    x_t = torch.from_numpy(windows)
+    y_t = torch.from_numpy(targets)
+
+    model = nn.Linear(k, 1)
+    optimizer = torch.optim.Adam(model.parameters(), lr=lr)
+    loss_fn = nn.BCEWithLogitsLoss()
+
+    n = len(x_t)
+    batch_size = 512
+    for epoch in range(epochs):
+        perm = torch.randperm(n)
+        for i in range(0, n, batch_size):
+            idx = perm[i : i + batch_size]
+            logits = model(x_t[idx]).squeeze(1)
+            loss = loss_fn(logits, y_t[idx])
+            optimizer.zero_grad()
+            loss.backward()
+            optimizer.step()
+
+    return model
+
+
+def compute_fisher_window_k(model, test_sequences, k):
+    """Compute empirical Fisher for a window-k linear predictor.
+
+    Computes I_B(theta) = E[grad log q_theta * grad log q_theta^T]
+    using the analytic Bernoulli-logit gradient, fully vectorized.
+
+    For Linear(k, 1) with logit = w·x + b:
+        score = (y - sigma(logit)) * [x_1, ..., x_k, 1]
+        Fisher = (1/N) * sum_n outer(score_n, score_n)
+
+    Parameters
+    ----------
+    model : nn.Linear(k, 1)
+    test_sequences : list of sequence dicts
+    k : int
+
+    Returns
+    -------
+    dict with keys: eigenvalues, trace, max_eigenvalue, effective_rank
+    """
+    windows, targets = _extract_windows(test_sequences, k)
+    x_t = torch.from_numpy(windows)
+    y_t = torch.from_numpy(targets)
+
+    model.eval()
+    with torch.no_grad():
+        logits = model(x_t).squeeze(1)  # (N,)
+        probs = torch.sigmoid(logits)
+        probs = torch.clamp(probs, 1e-7, 1 - 1e-7)
+        residuals = y_t - probs  # (N,)
+
+        # Augment input with ones column for bias gradient
+        n = len(x_t)
+        x_aug = torch.cat([x_t, torch.ones(n, 1)], dim=1)  # (N, k+1)
+
+        # Score vectors: each row is residual_i * [x_i, 1]
+        scored = x_aug * residuals.unsqueeze(1)  # (N, k+1)
+
+        # Fisher = (1/N) * scored^T @ scored
+        fisher_matrix = (scored.T @ scored).numpy() / n  # (k+1, k+1)
+
+    eigenvalues = np.sort(np.linalg.eigvalsh(fisher_matrix))[::-1]
+    trace = float(np.sum(eigenvalues))
+    max_eig = float(eigenvalues[0]) if eigenvalues[0] > 0 else 1e-12
+    eff_rank = trace / max_eig if max_eig > 1e-12 else 0.0
+
+    return {
+        "eigenvalues": eigenvalues.tolist(),
+        "trace": trace,
+        "max_eigenvalue": float(eigenvalues[0]),
+        "effective_rank": eff_rank,
     }

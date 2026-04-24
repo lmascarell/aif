@@ -1,0 +1,127 @@
+% Paper tables for predictive opacity experiment
+% Requires: \usepackage{booktabs}
+% Source: results/fisher_sweep.json (seed 0, Env A)
+
+% ============================================================
+% TABLE 1 — Predictive hierarchy
+% ============================================================
+
+\begin{table}[t]
+\centering
+\caption{Predictive hierarchy across coupling strengths (Env~A, $T{=}200$).
+One-step NLL is near-constant across~$\varepsilon$, confirming marginal
+invariance. The Bayes filter captures only 13\% of the oracle's advantage
+at $\varepsilon{=}0.10$. Sequence classifiers detect environmental
+differences well before prediction materially improves.}
+\label{tab:predictive-hierarchy}
+\begin{tabular}{@{}cccccc@{}}
+\toprule
+$\varepsilon$ & One-step & \textsc{gru}$_\text{env}$ & Bayes & Oracle & \textsc{gru}$_\text{clf}$ \\
+              & NLL      & NLL                        & NLL   & NLL    & accuracy \\
+\midrule
+0.00 & 0.325 & 0.325 & 0.325 & 0.325 & 0.54 \\
+0.02 & 0.326 & 0.326 & 0.326 & 0.324 & 0.54 \\
+0.04 & 0.325 & 0.325 & 0.325 & 0.317 & 0.49 \\
+0.06 & 0.319 & 0.319 & 0.319 & 0.298 & 0.58 \\
+0.08 & 0.324 & 0.323 & 0.321 & 0.283 & 0.74 \\
+0.10 & 0.315 & 0.311 & 0.308 & 0.248 & 0.89 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% Exact source values (fisher_sweep.json, Env A):
+% eps=0.00: FO=0.3246, GRUe=0.3249, Bayes=0.3246, Oracle=0.3246, GRU_clf=0.535
+% eps=0.02: FO=0.3264, GRUe=0.3264, Bayes=0.3259, Oracle=0.3244, GRU_clf=0.540
+% eps=0.04: FO=0.3250, GRUe=0.3248, Bayes=0.3245, Oracle=0.3170, GRU_clf=0.485
+% eps=0.06: FO=0.3193, GRUe=0.3187, Bayes=0.3182, Oracle=0.2976, GRU_clf=0.583
+% eps=0.08: FO=0.3236, GRUe=0.3213, Bayes=0.3199, Oracle=0.2834, GRU_clf=0.738
+% eps=0.10: FO=0.3148, GRUe=0.3077, Bayes=0.3057, Oracle=0.2483, GRU_clf=0.887
+
+
+% ============================================================
+% TABLE 2 — Fisher information
+% ============================================================
+% RECOMMENDATION: Consider replacing this table with a figure
+% based on results/fig_fisher_vs_k.png. The temporal accumulation
+% claim is conveyed more effectively by the saturation curves
+% (all 6 epsilon, all 5 k values) than by a 3x3 grid. If using
+% the figure, move key numbers to running text:
+%   "Fisher(k=1) = 0 exactly; Fisher(k=16, eps=0.10) = 1.085"
+
+\begin{table}[t]
+\centering
+\caption{Blanket Fisher information $\bar{I}_B^{(\alpha)}(k)$ evaluated at
+$\alpha{=}0.9$ (Env~A). At $k{=}1$ Fisher is exactly zero: the one-step
+predictive distribution is independent of~$\alpha$. Fisher grows with
+history window~$k$, saturating near the hidden autocorrelation time
+$\tau_s \approx 10$.}
+\label{tab:fisher}
+\begin{tabular}{@{}cccc@{}}
+\toprule
+$\varepsilon$ & $k=1$ & $k=4$ & $k=16$ \\
+\midrule
+0.00 & 0.000 & 0.000 & 0.000 \\
+0.06 & 0.000 & 0.038 & 0.154 \\
+0.10 & 0.000 & 0.286 & 1.085 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% Exact source values:
+% eps=0.00: k=1: 0.0000, k=4: 0.0000, k=16: 0.0000
+% eps=0.06: k=1: 0.0000, k=4: 0.0382, k=16: 0.1539
+% eps=0.10: k=1: 0.0000, k=4: 0.2861, k=16: 1.0847
+
+
+% ============================================================
+% TABLE 3 — Blanket Fisher I_B(theta)
+% ============================================================
+
+\begin{table}[t]
+\centering
+\caption{Window-$k$ linear predictors trained on pooled data,
+evaluated per environment (5 seeds). NLL stays flat regardless of~$k$
+or~$\varepsilon$. The last two columns measure how much the
+per-environment Fisher matrices $I_{\mathcal{B}}^A(\theta)$ and
+$I_{\mathcal{B}}^B(\theta)$ differ (relative Frobenius norm of their
+difference).}
+\label{tab:blanket-fisher}
+\begin{tabular}{@{}ccccc@{}}
+\toprule
+& \multicolumn{2}{c}{NLL} & \multicolumn{2}{c}{Fisher divergence} \\
+\cmidrule(lr){2-3} \cmidrule(lr){4-5}
+$\varepsilon$ & $k=1$ & $k=16$ & $k=1$ & $k=16$ \\
+\midrule
+0.00 & 0.326 & 0.326 & 0.010 & 0.014 \\
+0.02 & 0.326 & 0.326 & 0.008 & 0.012 \\
+0.04 & 0.325 & 0.326 & 0.008 & 0.021 \\
+0.06 & 0.327 & 0.327 & 0.007 & 0.022 \\
+0.08 & 0.325 & 0.324 & 0.006 & 0.049 \\
+0.10 & 0.326 & 0.323 & 0.008 & 0.063 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% Exact source values (blanket_fisher.json, 5 seeds, Env A):
+% eps=0.00: NLL(k=1)=0.3259  NLL(k=16)=0.3262  Fdiv(k=1)=0.010  Fdiv(k=16)=0.014
+% eps=0.02: NLL(k=1)=0.3257  NLL(k=16)=0.3261  Fdiv(k=1)=0.008  Fdiv(k=16)=0.012
+% eps=0.04: NLL(k=1)=0.3254  NLL(k=16)=0.3258  Fdiv(k=1)=0.008  Fdiv(k=16)=0.021
+% eps=0.06: NLL(k=1)=0.3269  NLL(k=16)=0.3270  Fdiv(k=1)=0.007  Fdiv(k=16)=0.022
+% eps=0.08: NLL(k=1)=0.3254  NLL(k=16)=0.3243  Fdiv(k=1)=0.006  Fdiv(k=16)=0.049
+% eps=0.10: NLL(k=1)=0.3255  NLL(k=16)=0.3234  Fdiv(k=1)=0.008  Fdiv(k=16)=0.063
+
+
+% ============================================================
+% SUMMARY SENTENCES (paper style)
+% ============================================================
+%
+% One-step blanket prediction remains locally blind to the
+% hidden-environment parameter: the blanket Fisher information
+% $\bar{I}_B^{(\alpha)}(k{=}1)$ is exactly zero at all coupling
+% strengths, consistent with the marginal invariance
+% $P(b_{t+1} \mid b_t) = 0.10$ holding identically across
+% environments. As the history window $k$ increases, Fisher
+% information grows monotonically and saturates near the hidden
+% state's autocorrelation time ($\tau_s \approx 10$ steps),
+% demonstrating temporal accumulation of evidence about hidden
+% structure that is entirely absent from single-step observations.

@@ -1,0 +1,95 @@
+% Results section: Does Prediction Imply Structure Recovery?
+% All values from results/fisher_sweep.json (seed 0, Env A)
+% Requires: \usepackage{booktabs}
+% Figures: fig_prediction_sweep.pdf, fig_classification_sweep.pdf
+
+\paragraph{Does Prediction Imply Structure Recovery?}
+To answer this, we compare predictors with different levels of access to
+the hidden state alongside classifiers that identify the environment from
+blanket sequences.
+
+Figure~\ref{fig:prediction-sweep} shows NLL across coupling strengths
+and predictors. \textsc{one-step} remains near $0.325$~nats for
+all~$\varepsilon$, confirming that one-step blanket transitions are
+identical across environments. By contrast, \textsc{oracle}, which
+observes~$s_t$ directly, reaches NLL~$= 0.248$ at $\varepsilon = 0.10$,
+a $0.067$-nat improvement. The hidden state carries real predictive
+value not visible in the blanket marginal. \textsc{Bayes}, the
+theoretical ceiling for any blanket-history predictor, recovers only
+$0.009$~nats of this advantage ($13\%$);
+\textsc{gru}$_\text{env}$ approximately matches this bound.
+
+Figure~\ref{fig:classification-sweep} shows accuracy for identifying
+which environment generated a sequence. Both classifiers are at chance
+when $\varepsilon = 0$, but accuracy rises with coupling: at
+$\varepsilon = 0.10$, \textsc{gru}$_\text{clf}$ reaches $89\%$ and
+\textsc{lr}$_\text{clf}$ reaches $78\%$. Although blanket history
+supports only limited improvement in next-step prediction, it contains
+enough information to distinguish the two environments.
+
+Table~\ref{tab:blanket-fisher} makes this dissociation visible within a
+single model. We fit window-$k$ logistic regressions on pooled data and
+evaluate the blanket Fisher (Eq.~\ref{eq:blanket_fisher}) on each
+environment's test set, yielding $I_{\mathcal{B}}^A(\theta)$ and
+$I_{\mathcal{B}}^B(\theta)$. At $k{=}1$, these matrices coincide at
+all~$\varepsilon$, as marginal invariance predicts. At $k{=}16$, they
+diverge: the relative distance between $I_{\mathcal{B}}^A(\theta)$ and
+$I_{\mathcal{B}}^B(\theta)$ grows from $0.014$ at $\varepsilon{=}0$ to
+$0.063$ at $\varepsilon{=}0.10$---yet NLL stays at ${\approx}\,0.326$
+throughout. Longer history makes the predictor's parameters sensitive to
+environmental identity without improving prediction.
+
+These results show that prediction and structure recovery come apart.
+Blanket observations support strong next-step prediction, yet recover
+only a small fraction of the hidden state's predictive value. At the
+same time, the same observations can identify the environment globally
+when aggregated over longer sequences. Accurate blanket-level prediction
+therefore does not imply recovery of the hidden structure that generates
+those observations.
+
+% \begin{figure}[t]
+% \centering
+% \includegraphics[width=\columnwidth]{fig_prediction_sweep.pdf}
+% \caption{Prediction NLL vs.\ coupling strength (Env~A). One-step NLL is
+% flat (marginal invariance), while the oracle drops sharply. The Bayes
+% filter and GRUs occupy a narrow band just below one-step, capturing only
+% 13\% of the oracle's advantage at $\varepsilon = 0.10$.}
+% \label{fig:prediction-sweep}
+% \end{figure}
+
+% \begin{figure}[t]
+% \centering
+% \includegraphics[width=\columnwidth]{fig_classification_sweep.pdf}
+% \caption{Sequence classifier accuracy vs.\ coupling strength. Dashed line
+% marks chance (0.50). Shaded bands show 95\% bootstrap CIs. Classifiers
+% detect environmental differences at coupling strengths where prediction
+% barely improves.}
+% \label{fig:classification-sweep}
+% \end{figure}
+
+% ============================================================
+% KEY NUMBERS FOR RUNNING TEXT (cross-reference)
+% ============================================================
+%
+% Marginal invariance:
+%   One-step NLL range: 0.315--0.326 across all epsilon (< 0.01 variation)
+%   Blanket matrix agreement: max |diff| < 0.002 at all epsilon
+%
+% Oracle advantage at eps=0.10:
+%   Oracle NLL = 0.248, One-step NLL = 0.315
+%   Gap = 0.067 nats (21% reduction)
+%
+% Predictive opacity at eps=0.10:
+%   Bayes NLL = 0.306, captures 0.009 nats (13% of oracle advantage)
+%   Hidden gap = 0.058 nats (87% inaccessible)
+%
+% GRU diagnostics at eps=0.10:
+%   GRU_env NLL = 0.308 (78% of Bayes ceiling)
+%   GRU_pool NLL = 0.311 (45% of Bayes ceiling)
+%   Meta-learning cost: ~60% of available improvement
+%
+% Classification at eps=0.10:
+%   GRU_clf = 0.887 [0.855, 0.917]
+%   LR_clf = 0.775 [0.735, 0.818]
+%   Both CIs contain 0.50 at eps=0.00
+%   Both CIs exclude 0.50 at eps>=0.08
